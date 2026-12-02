@@ -75,6 +75,12 @@ namespace AspireSense
 
         public static bool SetCustomSpeed(int dutyPercentage)
         {
+            return SetCustomCurves(dutyPercentage, dutyPercentage, dutyPercentage,
+                                   dutyPercentage, dutyPercentage, dutyPercentage);
+        }
+
+        public static bool SetCustomCurves(int cpuStage1, int cpuStage2, int cpuStage3, int gpuStage1, int gpuStage2, int gpuStage3)
+        {
             if (!IsAvailable) return false;
             try
             {
@@ -82,16 +88,21 @@ namespace AspireSense
                 int readRes = GetDCHU_Data_Buffer(13, table);
                 if (readRes != 13 || table[12] < 1 || table[16] < 25 || table[22] > 115) return false;
 
-                dutyPercentage = Math.Max(30, Math.Min(100, dutyPercentage));
-                byte rawDuty = (byte)((dutyPercentage * 255) / 100);
+                byte c1 = (byte)((Math.Max(30, Math.Min(100, cpuStage1)) * 255) / 100);
+                byte c2 = (byte)((Math.Max(30, Math.Min(100, cpuStage2)) * 255) / 100);
+                byte c3 = (byte)((Math.Max(30, Math.Min(100, cpuStage3)) * 255) / 100);
 
-                table[17] = rawDuty;
-                table[19] = rawDuty;
-                table[21] = rawDuty;
+                byte g1 = (byte)((Math.Max(30, Math.Min(100, gpuStage1)) * 255) / 100);
+                byte g2 = (byte)((Math.Max(30, Math.Min(100, gpuStage2)) * 255) / 100);
+                byte g3 = (byte)((Math.Max(30, Math.Min(100, gpuStage3)) * 255) / 100);
 
-                table[25] = rawDuty;
-                table[27] = rawDuty;
-                table[29] = rawDuty;
+                table[17] = c1;
+                table[19] = c2;
+                table[21] = c3;
+
+                table[25] = g1;
+                table[27] = g2;
+                table[29] = g3;
 
                 table[23] = 255;
                 table[31] = 255;
@@ -101,7 +112,8 @@ namespace AspireSense
                 byte[] modeBuf = new byte[] { 6, 0, 0, 1 };
                 SetDCHU_Data(121, modeBuf, 4);
 
-                byte[] offsetBuf = new byte[] { rawDuty, 0, 0, 14 };
+                byte avgRaw = (byte)((c2 + g2) / 2);
+                byte[] offsetBuf = new byte[] { avgRaw, 0, 0, 14 };
                 SetDCHU_Data(121, offsetBuf, 4);
                 return true;
             }

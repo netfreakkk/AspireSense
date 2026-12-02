@@ -74,12 +74,13 @@ namespace AspireSense
             // Middle: 60-Second Turbo Heat Flush Card
             Border flushCard = new Border
             {
-                Background = DesignTokens.BrushBgCard,
-                CornerRadius = new CornerRadius(10),
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(190, 15, 23, 42)),
+                CornerRadius = new CornerRadius(16),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 10, 0, 0),
-                Padding = new Thickness(16, 12, 16, 12)
+                Margin = new Thickness(0, 12, 0, 0),
+                Padding = new Thickness(18, 12, 18, 12),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 16, ShadowDepth = 2, Opacity = 0.38 }
             };
             Grid flushGrid = new Grid();
             flushGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -108,7 +109,7 @@ namespace AspireSense
                 Background = DesignTokens.BrushAccentBlue,
                 BorderBrush = DesignTokens.BrushBorderFocus,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(12),
                 Height = 34,
                 Cursor = Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center
@@ -193,7 +194,7 @@ namespace AspireSense
             Grid.SetColumn(lblDed, 0);
             sliderRow.Children.Add(lblDed);
 
-            sliderDedicatedCustom = new Slider { Minimum = 30, Maximum = 100, Value = 80, TickFrequency = 5, VerticalAlignment = VerticalAlignment.Center };
+            sliderDedicatedCustom = new Slider { Minimum = 30, Maximum = 100, Value = 80, TickFrequency = 5, VerticalAlignment = VerticalAlignment.Center, Style = CreateCustomSliderStyle() };
             sliderDedicatedCustom.ValueChanged += (s, e) => { lblDedicatedCustomVal.Text = string.Format("{0:F0}%", sliderDedicatedCustom.Value); };
             Grid.SetColumn(sliderDedicatedCustom, 1);
             sliderRow.Children.Add(sliderDedicatedCustom);
@@ -202,20 +203,27 @@ namespace AspireSense
             Grid.SetColumn(lblDedicatedCustomVal, 2);
             sliderRow.Children.Add(lblDedicatedCustomVal);
 
-            Button btnApplyDed = new Button
+            Border btnApplyDed = new Border
             {
-                Content = "Apply Fan Duty",
-                FontSize = 10.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White,
-                Background = DesignTokens.BrushAccentBlue,
-                BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(160, 100, 116, 139)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
                 Height = 30,
                 Cursor = Cursors.Hand
             };
-            btnApplyDed.MouseEnter += (s, e) => { btnApplyDed.Background = new SolidColorBrush(Color.FromRgb(2, 132, 199)); };
-            btnApplyDed.MouseLeave += (s, e) => { btnApplyDed.Background = DesignTokens.BrushAccentBlue; };
-            btnApplyDed.Click += (s, e) =>
+            btnApplyDed.Child = new TextBlock
+            {
+                Text = "Apply Fan Duty",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            btnApplyDed.MouseEnter += (s, e) => { btnApplyDed.Background = DesignTokens.BrushAccentBlue; btnApplyDed.BorderBrush = DesignTokens.BrushAccentCyan; };
+            btnApplyDed.MouseLeave += (s, e) => { btnApplyDed.Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)); btnApplyDed.BorderBrush = new SolidColorBrush(Color.FromArgb(160, 100, 116, 139)); };
+            btnApplyDed.MouseDown += (s, e) =>
             {
                 int val = (int)sliderDedicatedCustom.Value;
                 bool ok = HardwareBridge.SetCustomSpeed(val);
@@ -223,7 +231,8 @@ namespace AspireSense
                 {
                     currentFanMode = 6;
                     currentCustomDuty = val;
-                    lblStatusMsg.Text = string.Format("Custom Fan Speed ({0}%) Locked", val);
+                    CancelPendingMaxThemeAndReset();
+                    if (lblStatusMsg != null) lblStatusMsg.Text = string.Format("Custom Fan Speed ({0}%) Locked", val);
                     UpdateDriveModeButton(btnAuto, false, DesignTokens.AccentBlue);
                     UpdateDriveModeButton(btnQuiet, false, DesignTokens.AccentCyan);
                     UpdateDriveModeButton(btnMax, false, DesignTokens.AccentRed);
@@ -233,6 +242,116 @@ namespace AspireSense
             sliderRow.Children.Add(btnApplyDed);
 
             botSp.Children.Add(sliderRow);
+
+            // Split CPU & GPU 3-Stage Curve Editor
+            Grid splitCurveRow = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            splitCurveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+            splitCurveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            splitCurveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+
+            TextBlock lblSplit = new TextBlock
+            {
+                Text = "Split CPU/GPU Curve:",
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Foreground = DesignTokens.BrushTextPrimary,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(lblSplit, 0);
+            splitCurveRow.Children.Add(lblSplit);
+
+            StackPanel splitInputs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            int cpuIdleVal = 35, cpuCruiseVal = 55, cpuGamingVal = 80;
+            int gpuIdleVal = 30, gpuCruiseVal = 50, gpuGamingVal = 78;
+
+            TextBlock lblSplitPreview = new TextBlock
+            {
+                Text = string.Format("CPU [{0}% / {1}% / {2}%]   |   GPU [{3}% / {4}% / {5}%]", cpuIdleVal, cpuCruiseVal, cpuGamingVal, gpuIdleVal, gpuCruiseVal, gpuGamingVal),
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DesignTokens.BrushAccentCyan,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+
+            Border btnCyclePreset = new Border
+            {
+                Background = DesignTokens.BrushBgInput,
+                BorderBrush = DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(8, 4, 8, 4),
+                Cursor = Cursors.Hand
+            };
+            int splitPresetIdx = 0;
+            TextBlock txtPreset = new TextBlock { Text = "Preset: Balanced", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = DesignTokens.BrushTextSecondary };
+            btnCyclePreset.Child = txtPreset;
+            btnCyclePreset.MouseDown += (s, e) =>
+            {
+                splitPresetIdx = (splitPresetIdx + 1) % 3;
+                if (splitPresetIdx == 0)
+                {
+                    cpuIdleVal = 35; cpuCruiseVal = 55; cpuGamingVal = 80;
+                    gpuIdleVal = 30; gpuCruiseVal = 50; gpuGamingVal = 78;
+                    txtPreset.Text = "Preset: Balanced";
+                }
+                else if (splitPresetIdx == 1)
+                {
+                    cpuIdleVal = 30; cpuCruiseVal = 42; cpuGamingVal = 65;
+                    gpuIdleVal = 30; gpuCruiseVal = 38; gpuGamingVal = 60;
+                    txtPreset.Text = "Preset: Ultra Quiet";
+                }
+                else
+                {
+                    cpuIdleVal = 45; cpuCruiseVal = 70; cpuGamingVal = 95;
+                    gpuIdleVal = 40; gpuCruiseVal = 68; gpuGamingVal = 95;
+                    txtPreset.Text = "Preset: Aggressive";
+                }
+                lblSplitPreview.Text = string.Format("CPU [{0}% / {1}% / {2}%]   |   GPU [{3}% / {4}% / {5}%]", cpuIdleVal, cpuCruiseVal, cpuGamingVal, gpuIdleVal, gpuCruiseVal, gpuGamingVal);
+            };
+
+            splitInputs.Children.Add(lblSplitPreview);
+            splitInputs.Children.Add(btnCyclePreset);
+            Grid.SetColumn(splitInputs, 1);
+            splitCurveRow.Children.Add(splitInputs);
+
+            Border btnApplySplit = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(180, 14, 116, 144)),
+                BorderBrush = DesignTokens.BrushAccentCyan,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Height = 30,
+                Cursor = Cursors.Hand
+            };
+            btnApplySplit.Child = new TextBlock
+            {
+                Text = "Apply Split Curve",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            btnApplySplit.MouseEnter += (s, e) => { btnApplySplit.Background = DesignTokens.BrushAccentCyan; };
+            btnApplySplit.MouseLeave += (s, e) => { btnApplySplit.Background = new SolidColorBrush(Color.FromArgb(180, 14, 116, 144)); };
+            btnApplySplit.MouseDown += (s, e) =>
+            {
+                bool ok = HardwareBridge.SetCustomCurves(cpuIdleVal, cpuCruiseVal, cpuGamingVal, gpuIdleVal, gpuCruiseVal, gpuGamingVal);
+                if (ok)
+                {
+                    currentFanMode = 6;
+                    currentCustomDuty = (cpuGamingVal + gpuGamingVal) / 2;
+                    CancelPendingMaxThemeAndReset();
+                    if (lblStatusMsg != null) lblStatusMsg.Text = string.Format("Split EC Curve Active (CPU {0}/{1}/{2}% | GPU {3}/{4}/{5}%)", cpuIdleVal, cpuCruiseVal, cpuGamingVal, gpuIdleVal, gpuCruiseVal, gpuGamingVal);
+                    UpdateDriveModeButton(btnAuto, false, DesignTokens.AccentBlue);
+                    UpdateDriveModeButton(btnQuiet, false, DesignTokens.AccentCyan);
+                    UpdateDriveModeButton(btnMax, false, DesignTokens.AccentRed);
+                }
+            };
+            Grid.SetColumn(btnApplySplit, 2);
+            splitCurveRow.Children.Add(btnApplySplit);
+            botSp.Children.Add(splitCurveRow);
 
             Border bottomCard = CreateSectionCard("Hardware Fan Curve Architecture", curveSub, botSp);
             bottomCard.Margin = new Thickness(0, 10, 0, 0);
@@ -246,11 +365,18 @@ namespace AspireSense
         {
             Border b = new Border
             {
-                Background = DesignTokens.BrushBgCard,
-                CornerRadius = new CornerRadius(10),
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(190, 15, 23, 42)),
+                CornerRadius = new CornerRadius(16),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(16, 12, 16, 12)
+                Padding = new Thickness(18, 14, 18, 14),
+                Effect = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 18,
+                    ShadowDepth = 2,
+                    Opacity = 0.4
+                }
             };
             StackPanel wrapper = new StackPanel();
             if (!string.IsNullOrEmpty(title))
@@ -287,10 +413,10 @@ namespace AspireSense
         {
             Border b = new Border
             {
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(185, 17, 24, 39)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(12, 10, 12, 10),
                 Margin = new Thickness(4)
             };

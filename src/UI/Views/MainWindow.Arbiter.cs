@@ -31,8 +31,8 @@ namespace AspireSense
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(88) }); // Top Ribbon: Live Analytics
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 3 Analytics & Controls Cards
 
-            // 1. Top Ribbon: 5 Silicon & Acoustic Metrics
-            Border ribbon = CreateEcGuardRibbon();
+            // 1. Top Floating Telemetry Tiles (Borderless Glass)
+            UniformGrid ribbon = CreateEcGuardRibbon();
             Grid.SetRow(ribbon, 0);
             g.Children.Add(ribbon);
 
@@ -63,17 +63,8 @@ namespace AspireSense
             return g;
         }
 
-        private Border CreateEcGuardRibbon()
+        private UniformGrid CreateEcGuardRibbon()
         {
-            Border ribbon = new Border
-            {
-                Background = DesignTokens.BrushBgCard,
-                CornerRadius = new CornerRadius(10),
-                BorderBrush = DesignTokens.BrushBorderSubtle,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(14, 8, 14, 8)
-            };
-
             UniformGrid ug = new UniformGrid { Columns = 5 };
 
             ug.Children.Add(CreateRibbonTile("Silicon Die", "--°C", "Raw CPU Junction Reading", out lblEcRawDie));
@@ -82,8 +73,7 @@ namespace AspireSense
             ug.Children.Add(CreateRibbonTile("Acoustic Hold", "35% Duty", "Whisper-Quiet Floor", out lblEcAcousticHold));
             ug.Children.Add(CreateRibbonTile("Arbiter Status", "Protected", "Live Classifier Decision", out lblEcClassifierState));
 
-            ribbon.Child = ug;
-            return ribbon;
+            return ug;
         }
 
         private Border CreateEcSettingsCard()
@@ -260,6 +250,39 @@ namespace AspireSense
             };
             sp.Children.Add(btnEcGameToggle);
 
+            // 1b. Clamp Execution Method (OEM Mode 3 vs Custom % Duty)
+            btnEcClampMethod = new Border
+            {
+                Background = EcAntiHallucinationEngine.UseCustomClampDuty ? new SolidColorBrush(Color.FromArgb(40, 6, 182, 212)) : DesignTokens.BrushBgInput,
+                BorderBrush = EcAntiHallucinationEngine.UseCustomClampDuty ? DesignTokens.BrushAccentCyan : DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 7, 12, 7),
+                Margin = new Thickness(0, 0, 0, 10),
+                Cursor = Cursors.Hand
+            };
+            lblEcClampMethod = new TextBlock
+            {
+                Text = EcAntiHallucinationEngine.UseCustomClampDuty
+                    ? string.Format("🎛️ Clamp Method: Custom Duty ({0}%)", EcAntiHallucinationEngine.AcousticClampDuty)
+                    : "🎛️ Clamp Method: OEM Hardware Silent (Mode 3)",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = EcAntiHallucinationEngine.UseCustomClampDuty ? DesignTokens.BrushAccentCyan : DesignTokens.BrushTextSecondary
+            };
+            btnEcClampMethod.Child = lblEcClampMethod;
+            btnEcClampMethod.MouseDown += (s, e) =>
+            {
+                EcAntiHallucinationEngine.SetUseCustomClamp(!EcAntiHallucinationEngine.UseCustomClampDuty);
+                lblEcClampMethod.Text = EcAntiHallucinationEngine.UseCustomClampDuty
+                    ? string.Format("🎛️ Clamp Method: Custom Duty ({0}%)", EcAntiHallucinationEngine.AcousticClampDuty)
+                    : "🎛️ Clamp Method: OEM Hardware Silent (Mode 3)";
+                lblEcClampMethod.Foreground = EcAntiHallucinationEngine.UseCustomClampDuty ? DesignTokens.BrushAccentCyan : DesignTokens.BrushTextSecondary;
+                btnEcClampMethod.Background = EcAntiHallucinationEngine.UseCustomClampDuty ? new SolidColorBrush(Color.FromArgb(40, 6, 182, 212)) : DesignTokens.BrushBgInput;
+                btnEcClampMethod.BorderBrush = EcAntiHallucinationEngine.UseCustomClampDuty ? DesignTokens.BrushAccentCyan : DesignTokens.BrushBorderSubtle;
+            };
+            sp.Children.Add(btnEcClampMethod);
+
             // 2. Windows CPU Boost Tamer (99% State)
             btnEcBoostTamer = new Border
             {
@@ -299,6 +322,34 @@ namespace AspireSense
                 btnEcBoostTamer.BorderBrush = EcAntiHallucinationEngine.PowerBoostTamed ? DesignTokens.BrushAccentGreen : DesignTokens.BrushBorderSubtle;
             };
             sp.Children.Add(btnEcBoostTamer);
+
+            // 2b. Windows Processor Boost Mode (PERFBOOSTMODE)
+            int initialBoostMode = SystemTweaksEngine.QueryCpuBoostMode();
+            btnEcCpuBoostMode = new Border
+            {
+                Background = DesignTokens.BrushBgInput,
+                BorderBrush = DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 7, 12, 7),
+                Margin = new Thickness(0, 0, 0, 10),
+                Cursor = Cursors.Hand
+            };
+            lblEcCpuBoostMode = new TextBlock
+            {
+                Text = "🔥 CPU Boost Policy: " + SystemTweaksEngine.FormatBoostModeLabel(initialBoostMode),
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = DesignTokens.BrushAccentCyan
+            };
+            btnEcCpuBoostMode.Child = lblEcCpuBoostMode;
+            btnEcCpuBoostMode.MouseDown += (s, e) =>
+            {
+                int nextMode = SystemTweaksEngine.CycleCpuBoostMode();
+                lblEcCpuBoostMode.Text = "🔥 CPU Boost Policy: " + SystemTweaksEngine.FormatBoostModeLabel(nextMode);
+                RefreshSystemTweaksUi();
+            };
+            sp.Children.Add(btnEcCpuBoostMode);
 
             // 3. Ghost Sleep-Wake Immunity Shield
             btnEcSleepShield = new Border
@@ -375,7 +426,15 @@ namespace AspireSense
             });
             sp.Children.Add(btnResetEc);
 
-            return CreateSectionCard("Gaming & Silicon Integration", "Zero-hook ETW detection, CPU overvolt tamer, and EC reset", sp);
+            ScrollViewer intSv = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = sp
+            };
+            ApplyDarkScrollbar(intSv);
+
+            return CreateSectionCard("Gaming & Silicon Integration", "Zero-hook ETW detection, CPU overvolt tamer, and EC reset", intSv);
         }
 
         private Border CreateEcDecisionLogCard()
@@ -384,12 +443,12 @@ namespace AspireSense
 
             Border logBox = new Border
             {
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(195, 11, 15, 25)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10),
-                Height = 220
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12),
+                Height = 250
             };
 
             ScrollViewer sv = new ScrollViewer
@@ -397,6 +456,7 @@ namespace AspireSense
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
+            ApplyDarkScrollbar(sv);
 
             txtDecisionLog = new TextBlock
             {
@@ -443,10 +503,10 @@ namespace AspireSense
         {
             Border b = new Border
             {
-                Background = isSelected ? DesignTokens.BrushAccentBlue : DesignTokens.BrushBgInput,
-                BorderBrush = isSelected ? DesignTokens.BrushAccentBlue : DesignTokens.BrushBorderSubtle,
+                Background = isSelected ? DesignTokens.BrushAccentBlue : new SolidColorBrush(Color.FromArgb(185, 17, 24, 39)),
+                BorderBrush = isSelected ? DesignTokens.BrushAccentCyan : new SolidColorBrush(Color.FromArgb(110, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(4, 6, 4, 6),
                 Margin = new Thickness(2),
                 Cursor = Cursors.Hand,
@@ -508,12 +568,14 @@ namespace AspireSense
             {
                 if (!enabled)
                 {
-                    lblDashboardEcGuardStatus.Text = "Raw EC Control (No Interception)";
+                    lblDashboardEcGuardStatus.Text = "Raw EC Mode";
                     lblDashboardEcGuardStatus.Foreground = DesignTokens.BrushTextMuted;
                 }
                 else if (EcAntiHallucinationEngine.IsCurrentlyClamped)
                 {
-                    lblDashboardEcGuardStatus.Text = "Silent Mode (Anti-Revving Active)";
+                    lblDashboardEcGuardStatus.Text = EcAntiHallucinationEngine.UseCustomClampDuty
+                        ? string.Format("{0}% Clamp", EcAntiHallucinationEngine.AcousticClampDuty)
+                        : "Silent Clamp";
                     lblDashboardEcGuardStatus.Foreground = DesignTokens.BrushAccentCyan;
                 }
                 else

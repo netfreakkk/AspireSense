@@ -31,8 +31,8 @@ namespace AspireSense
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(88) }); // Top Silicon Ribbon
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 3 Analytics Cards
 
-            // 1. Top Chassis & Silicon Matrix Ribbon
-            Border ribbon = CreateSiliconRibbon();
+            // 1. Top Chassis & Silicon Matrix Floating Tiles (Borderless Glass)
+            UniformGrid ribbon = CreateSiliconRibbon();
             Grid.SetRow(ribbon, 0);
             g.Children.Add(ribbon);
 
@@ -63,41 +63,32 @@ namespace AspireSense
             return g;
         }
 
-        private Border CreateSiliconRibbon()
+        private UniformGrid CreateSiliconRibbon()
         {
-            Border ribbon = new Border
-            {
-                Background = DesignTokens.BrushBgCard,
-                CornerRadius = new CornerRadius(10),
-                BorderBrush = DesignTokens.BrushBorderSubtle,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(14, 8, 14, 8)
-            };
-
             UniformGrid ug = new UniformGrid { Columns = 5 };
 
             TextBlock dummy;
-            ug.Children.Add(CreateRibbonTile("Processor", HardwareBridge.ChassisCpuName, string.Format("{0} Cores • 4.8 GHz Max", Environment.ProcessorCount), out dummy));
-            ug.Children.Add(CreateRibbonTile("Graphics Silicon", HardwareBridge.ChassisGpuName, "PCIe Gen 4.0 x8 Bus", out dummy));
-            string ramDesc = string.Format("{0:F0} GB Dual-Channel", HardwareBridge.ChassisTotalRamGb > 0 ? HardwareBridge.ChassisTotalRamGb : 16.0);
+            ug.Children.Add(CreateRibbonTile("Processor", HardwareBridge.ChassisCpuName, string.Format("{0} Logical Threads • Dynamic Boost", Environment.ProcessorCount), out dummy));
+            ug.Children.Add(CreateRibbonTile("Graphics Silicon", HardwareBridge.ChassisGpuName, string.Format("PCIe Gen {0}.0 x{1} • {2:F0} GB VRAM", HardwareBridge.ChassisPcieGen, HardwareBridge.ChassisPcieWidth, HardwareBridge.ChassisVramTotalGb), out dummy));
+            string ramDesc = string.Format("{0:F0} GB System Memory", HardwareBridge.ChassisTotalRamGb > 0 ? HardwareBridge.ChassisTotalRamGb : 16.0);
             ug.Children.Add(CreateRibbonTile("Memory Architecture", ramDesc, "High-Speed Memory Bus", out dummy));
             ug.Children.Add(CreateRibbonTile("Firmware Platform", HardwareBridge.ChassisBiosVersion, "EC Controller " + HardwareBridge.ChassisEcVersion, out dummy));
             ug.Children.Add(CreateRibbonTile("System Uptime", "0d 00h 00m 00s", HardwareBridge.ChassisOs, out lblHealthUptime));
 
-            ribbon.Child = ug;
-            return ribbon;
+            return ug;
         }
 
         private Border CreateRibbonTile(string category, string primary, string secondary, out TextBlock dynamicTb)
         {
             Border b = new Border
             {
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(190, 15, 23, 42)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 7, 10, 7),
-                Margin = new Thickness(3)
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(4, 0, 4, 0),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 14, ShadowDepth = 2, Opacity = 0.35 }
             };
             StackPanel sp = new StackPanel();
             sp.Children.Add(new TextBlock
@@ -150,10 +141,10 @@ namespace AspireSense
             StackPanel statSp = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
             statSp.Children.Add(CreateStatusLine("Throttle Reason:", out lblHealthGpuThrottle, "Optimal (Idle)", DesignTokens.AccentGreen));
             statSp.Children.Add(CreateStatusLine("Thermal Headroom:", out lblHealthGpuHeadroom, "+48°C Margin (to 87°C)", DesignTokens.AccentCyan));
-            statSp.Children.Add(CreateStatusLine("Bus Interface:", "PCIe Gen 4.0 x8 Active", DesignTokens.TextSecondaryColor));
+            statSp.Children.Add(CreateStatusLine("Bus Interface:", string.Format("PCIe Gen {0}.0 x{1} Active", HardwareBridge.ChassisPcieGen, HardwareBridge.ChassisPcieWidth), DesignTokens.TextSecondaryColor));
             sp.Children.Add(statSp);
 
-            Border card = CreateMinimalCard("RTX 4050 Accelerator", "AD107M", sp);
+            Border card = CreateMinimalCard(HardwareBridge.ChassisGpuName, string.Format("{0:F0} GB VRAM", HardwareBridge.ChassisVramTotalGb), sp);
             card.Margin = new Thickness(0, 0, 6, 0);
             return card;
         }
@@ -194,7 +185,7 @@ namespace AspireSense
             });
             sp.Children.Add(btnPurge);
 
-            Border card = CreateMinimalCard("Memory & Processes", "32 GB DDR5", sp);
+            Border card = CreateMinimalCard("Memory & Processes", string.Format("{0:F0} GB RAM", HardwareBridge.ChassisTotalRamGb > 0 ? HardwareBridge.ChassisTotalRamGb : 16.0), sp);
             card.Margin = new Thickness(3, 0, 3, 0);
             return card;
         }
@@ -217,10 +208,19 @@ namespace AspireSense
             };
             sp.Children.Add(lblHealthBatteryWear);
 
-            // Storage NVMe Section
-            sp.Children.Add(CreateMetricHeader("Primary Storage (C: NVMe)", out lblHealthDiskText, "Checking capacity...", DesignTokens.AccentCyan));
+            // Storage NVMe Section (All Fixed Drives)
+            sp.Children.Add(CreateMetricHeader("System Storage Drives", out lblHealthDiskText, "Checking capacity...", DesignTokens.AccentCyan));
             meterHealthDisk = new SegmentedMeter(12, DesignTokens.AccentCyan, 18, 5);
             sp.Children.Add(meterHealthDisk);
+
+            lblHealthNvmeSmart = new TextBlock
+            {
+                Text = "NVMe SMART: Checking sensors...",
+                FontSize = 9.5,
+                Foreground = DesignTokens.BrushTextSecondary,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            sp.Children.Add(lblHealthNvmeSmart);
 
             // CPU Headroom
             StackPanel statSp = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
@@ -243,11 +243,12 @@ namespace AspireSense
         {
             Border card = new Border
             {
-                Background = DesignTokens.BrushBgCard,
-                CornerRadius = new CornerRadius(10),
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(190, 15, 23, 42)),
+                CornerRadius = new CornerRadius(16),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(16, 14, 16, 14)
+                Padding = new Thickness(18, 14, 18, 14),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 18, ShadowDepth = 2, Opacity = 0.4 }
             };
 
             Grid header = new Grid { Margin = new Thickness(0, 0, 0, 12) };
@@ -386,10 +387,10 @@ namespace AspireSense
         {
             Border b = new Border
             {
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(185, 17, 24, 39)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(12, 8, 12, 8),
                 Margin = new Thickness(0, 10, 0, 0),
                 Cursor = Cursors.Hand

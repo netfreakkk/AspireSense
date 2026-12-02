@@ -40,6 +40,10 @@ namespace AspireSense
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
+        [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr GetForegroundWindow();
+
         private Border rootBorder;
         private StackPanel stackHorizontal;
         private Grid gridMatrix;
@@ -64,6 +68,9 @@ namespace AspireSense
         private OverlayPosition currentPosition = OverlayPosition.TopLeft;
         private OverlayStyle currentStyle = OverlayStyle.HorizontalBar;
 
+        public OverlayPosition CurrentPosition { get { return currentPosition; } }
+        public OverlayStyle CurrentStyle { get { return currentStyle; } }
+
         public MetricsOverlayWindow()
         {
             this.Title = "AspireSense In-Game HUD";
@@ -74,7 +81,55 @@ namespace AspireSense
             this.ShowInTaskbar = false;
             this.SizeToContent = SizeToContent.WidthAndHeight;
 
+            LoadOverlayPreferences();
             BuildUI();
+            if (currentStyle == OverlayStyle.CompactMatrix)
+            {
+                stackHorizontal.Visibility = Visibility.Collapsed;
+                gridMatrix.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void LoadOverlayPreferences()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\AspireSense"))
+                {
+                    if (key != null)
+                    {
+                        object pos = key.GetValue("OverlayPosition");
+                        if (pos != null)
+                        {
+                            int pVal = Convert.ToInt32(pos);
+                            if (Enum.IsDefined(typeof(OverlayPosition), pVal)) currentPosition = (OverlayPosition)pVal;
+                        }
+                        object sty = key.GetValue("OverlayStyle");
+                        if (sty != null)
+                        {
+                            int sVal = Convert.ToInt32(sty);
+                            if (Enum.IsDefined(typeof(OverlayStyle), sVal)) currentStyle = (OverlayStyle)sVal;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void SaveOverlayPreferences()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\AspireSense"))
+                {
+                    if (key != null)
+                    {
+                        key.SetValue("OverlayPosition", (int)currentPosition, RegistryValueKind.DWord);
+                        key.SetValue("OverlayStyle", (int)currentStyle, RegistryValueKind.DWord);
+                    }
+                }
+            }
+            catch { }
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -212,12 +267,14 @@ namespace AspireSense
         public void SetPositionPreset(OverlayPosition pos)
         {
             currentPosition = pos;
+            SaveOverlayPreferences();
             Reposition();
         }
 
         public void SetStylePreset(OverlayStyle style)
         {
             currentStyle = style;
+            SaveOverlayPreferences();
             if (style == OverlayStyle.HorizontalBar)
             {
                 stackHorizontal.Visibility = Visibility.Visible;
@@ -234,32 +291,67 @@ namespace AspireSense
 
         public void Reposition()
         {
+            double workLeft = 0.0;
+            double workTop = 0.0;
             double scrW = SystemParameters.PrimaryScreenWidth;
             double scrH = SystemParameters.PrimaryScreenHeight;
+
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                System.Windows.Forms.Screen targetScreen = (fg != IntPtr.Zero)
+                    ? System.Windows.Forms.Screen.FromHandle(fg)
+                    : System.Windows.Forms.Screen.PrimaryScreen;
+
+                if (targetScreen != null)
+                {
+                    System.Drawing.Rectangle wa = targetScreen.WorkingArea;
+                    PresentationSource src = PresentationSource.FromVisual(this);
+                    if (src != null && src.CompositionTarget != null)
+                    {
+                        Matrix m = src.CompositionTarget.TransformFromDevice;
+                        Point topLeft = m.Transform(new Point(wa.Left, wa.Top));
+                        Point botRight = m.Transform(new Point(wa.Right, wa.Bottom));
+                        workLeft = topLeft.X;
+                        workTop = topLeft.Y;
+                        scrW = botRight.X - topLeft.X;
+                        scrH = botRight.Y - topLeft.Y;
+                    }
+                    else
+                    {
+                        workLeft = wa.Left;
+                        workTop = wa.Top;
+                        scrW = wa.Width;
+                        scrH = wa.Height;
+                    }
+                }
+            }
+            catch { }
+
             double w = this.ActualWidth > 0 ? this.ActualWidth : 380;
             double h = this.ActualHeight > 0 ? this.ActualHeight : 45;
 
             switch (currentPosition)
             {
                 case OverlayPosition.TopLeft:
-                    this.Left = 24;
-                    this.Top = 24;
+                    this.Left = workLeft + 24;
+                    this.Top = workTop + 24;
                     break;
                 case OverlayPosition.TopRight:
-                    this.Left = scrW - w - 24;
-                    this.Top = 24;
+                    this.Left = workLeft + scrW - w - 24;
+                    this.Top = workTop + 24;
                     break;
                 case OverlayPosition.CenterTop:
-                    this.Left = (scrW - w) / 2.0;
-                    this.Top = 16;
+                    this.Left = workLeft + (scrW - w) / 2.0;
+                    this.Top = workTop + 16;
                     break;
                 case OverlayPosition.BottomLeft:
-                    this.Left = 24;
-                    this.Top = scrH - h - 48;
+                    this.Left = workLeft + 24;
+                    this.Top = workTop + scrH - h - 24;
                     break;
                 case OverlayPosition.BottomRight:
-                    this.Left = scrW - w - 24;
-                    this.Top = scrH - h - 48;
+                    this.Left = workLeft + scrW - w - 24;
+                    this.Top = workTop + scrH - h - 24;
                     break;
             }
         }

@@ -35,6 +35,7 @@ namespace AspireSense
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Margin = new Thickness(35, 6, 35, 6)
             };
+            ApplyDarkScrollbar(sv);
 
             StackPanel mainSp = new StackPanel();
 
@@ -55,7 +56,7 @@ namespace AspireSense
                 Background = DesignTokens.BrushBgInput,
                 BorderBrush = DesignTokens.BrushBorderSubtle,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(16, 10, 16, 10),
                 Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Left
@@ -349,6 +350,74 @@ namespace AspireSense
             mainSp.Children.Add(hudPreviewCard);
 
             // ==========================================
+            // 2b. GAME LIBRARY & PLAYTIME / AVG FPS HISTORY
+            // ==========================================
+            StackPanel libSp = new StackPanel { Margin = new Thickness(0, 4, 0, 4) };
+
+            Grid libHeader = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            libHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            libHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            lblGameLibSummary = new TextBlock
+            {
+                Text = "0 Games Tracked  •  Total Playtime: 0m",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DesignTokens.BrushAccentCyan,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(lblGameLibSummary, 0);
+            libHeader.Children.Add(lblGameLibSummary);
+
+            StackPanel libActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+
+            btnGameLibAutoTrack = new Border
+            {
+                Background = DesignTokens.BrushBgInput,
+                BorderBrush = DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 0, 6, 0),
+                Cursor = Cursors.Hand
+            };
+            lblGameLibAutoTrack = new TextBlock
+            {
+                Text = "🟢 Background Tracking: ON",
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DesignTokens.BrushAccentGreen
+            };
+            btnGameLibAutoTrack.Child = lblGameLibAutoTrack;
+            btnGameLibAutoTrack.MouseDown += (s, e) =>
+            {
+                GameLibraryEngine.ToggleBackgroundTracking();
+                UpdateAutoTrackPill();
+                EnsureTelemetryState();
+            };
+            libActions.Children.Add(btnGameLibAutoTrack);
+
+            Border btnClearLib = CreatePillButton("🗑️ Clear History", false, () =>
+            {
+                GameLibraryEngine.ClearHistory();
+                RefreshGameLibraryUi(true);
+            });
+            btnClearLib.Margin = new Thickness(0);
+            libActions.Children.Add(btnClearLib);
+
+            Grid.SetColumn(libActions, 1);
+            libHeader.Children.Add(libActions);
+            libSp.Children.Add(libHeader);
+
+            gameLibraryListPanel = new StackPanel();
+            libSp.Children.Add(gameLibraryListPanel);
+
+            Border gameLibraryCard = CreateSectionCard("Played Games & Performance History", "Automatic played hours & lifetime average FPS recorded per game", libSp);
+            gameLibraryCard.Margin = new Thickness(0, 8, 0, 0);
+            mainSp.Children.Add(gameLibraryCard);
+            UpdateAutoTrackPill();
+
+            // ==========================================
             // 3. PERFORMANCE & GAMING SCENARIOS
             // ==========================================
             StackPanel scenSp = new StackPanel { Margin = new Thickness(0, 4, 0, 4) };
@@ -392,24 +461,10 @@ namespace AspireSense
             {
                 ApplyMode(1, "Ultra Game Boost Active (100% Turbo Cooling)");
                 HardwareBridge.OptimizeMemory();
-                winKeyLocked = true;
-                if (btnWinLock != null)
-                {
-                    TextBlock tb = btnWinLock.Child as TextBlock;
-                    if (tb != null) tb.Text = "🔒 Win-Key: Locked";
-                }
-                try
-                {
-                    ProcessStartInfo psi = new ProcessStartInfo("powercfg", "/setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")
-                    {
-                        CreateNoWindow = true,
-                        UseShellExecute = false
-                    };
-                    Process.Start(psi);
-                }
-                catch { }
+                SetWinKeyLockState(true);
+                SystemTweaksEngine.ActivateBestPerformanceScheme();
 
-                lblScenarioStatus.Text = "🚀 Ultra Game Boost Active (100% Fan + RAM Purged + Win-Key Locked)";
+                lblScenarioStatus.Text = "🚀 Ultra Game Boost Active (100% Fan + Standby Purged + Win-Key Locked)";
                 lblScenarioStatus.Foreground = DesignTokens.BrushAccentGreen;
             };
             Grid.SetColumn(btnUltraBoost, 1);
@@ -442,16 +497,64 @@ namespace AspireSense
             mainSp.Children.Add(scenCard);
 
             // ==========================================
+            // 3b. SYSTEM & DISPLAY GAMING OPTIMIZATIONS
+            // ==========================================
+            UniformGrid sysTweaksGrid = new UniformGrid { Columns = 5, Margin = new Thickness(0, 4, 0, 4) };
+
+            btnGameRefreshRate = CreateTweakTile("🖥️ Panel Hz", "Loading...", out lblGameRefreshRate, () =>
+            {
+                int newHz = SystemTweaksEngine.ToggleRefreshRate();
+                RefreshSystemTweaksUi();
+                if (lblStatusMsg != null) lblStatusMsg.Text = string.Format("Display Refresh Rate switched to {0} Hz", newHz);
+            });
+            sysTweaksGrid.Children.Add(btnGameRefreshRate);
+
+            btnGameAutoHz = CreateTweakTile("🔋 Auto 60Hz", "Loading...", out lblGameAutoHz, () =>
+            {
+                SystemTweaksEngine.SetAutoHzOnPower(!SystemTweaksEngine.AutoHzOnPower);
+                RefreshSystemTweaksUi();
+            });
+            sysTweaksGrid.Children.Add(btnGameAutoHz);
+
+            btnGameNetLatency = CreateTweakTile("🌐 Net Throttling", "Loading...", out lblGameNetLatency, () =>
+            {
+                SystemTweaksEngine.ToggleLowLatencyNetwork();
+                RefreshSystemTweaksUi();
+            });
+            sysTweaksGrid.Children.Add(btnGameNetLatency);
+
+            btnGameBoostMode = CreateTweakTile("⚡ CPU Boost", "Loading...", out lblGameBoostMode, () =>
+            {
+                SystemTweaksEngine.CycleCpuBoostMode();
+                RefreshSystemTweaksUi();
+            });
+            sysTweaksGrid.Children.Add(btnGameBoostMode);
+
+            btnGameStartup = CreateTweakTile("🚀 Auto-Start", "Loading...", out lblGameStartup, () =>
+            {
+                bool target = !SystemTweaksEngine.IsAutoStartEnabled();
+                SystemTweaksEngine.SetAutoStart(target);
+                RefreshSystemTweaksUi();
+            });
+            sysTweaksGrid.Children.Add(btnGameStartup);
+
+            Border sysTweaksCard = CreateSectionCard("System & Display Hardware Tweaks", "Panel refresh rate, battery saver Hz, network latency, CPU boost & silent startup (bypass UAC)", sysTweaksGrid);
+            sysTweaksCard.Margin = new Thickness(0, 8, 0, 0);
+            mainSp.Children.Add(sysTweaksCard);
+            RefreshSystemTweaksUi();
+
+            // ==========================================
             // 4. LIVE GAMING NETWORK PING TELEMETRY RIBBON
             // ==========================================
             Border pingRibbon = new Border
             {
-                Background = DesignTokens.BrushBgCard,
-                CornerRadius = new CornerRadius(10),
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(190, 15, 23, 42)),
+                CornerRadius = new CornerRadius(14),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 8, 0, 0),
-                Padding = new Thickness(16, 10, 16, 10)
+                Padding = new Thickness(18, 10, 18, 10),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 14, ShadowDepth = 2, Opacity = 0.35 }
             };
             Grid pingGrid = new Grid();
             pingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -551,8 +654,8 @@ namespace AspireSense
                 Background = isActive ? DesignTokens.BrushBgCardActive : DesignTokens.BrushBgInput,
                 BorderBrush = isActive ? DesignTokens.BrushBorderFocus : DesignTokens.BrushBorderSubtle,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(10, 4, 10, 4),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(11, 4, 11, 4),
                 Margin = new Thickness(0, 0, 5, 0),
                 Cursor = Cursors.Hand
             };
@@ -588,10 +691,10 @@ namespace AspireSense
         {
             Border b = new Border
             {
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(185, 17, 24, 39)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(14, 10, 14, 10),
                 Margin = new Thickness(4)
             };
@@ -667,10 +770,10 @@ namespace AspireSense
         {
             Border b = new Border
             {
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(185, 17, 24, 39)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(14, 10, 14, 10),
                 Margin = new Thickness(4),
                 Cursor = Cursors.Hand
@@ -697,10 +800,10 @@ namespace AspireSense
         {
             Border b = new Border
             {
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(185, 17, 24, 39)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(14, 10, 14, 10),
                 Margin = new Thickness(5),
                 Cursor = Cursors.Hand
@@ -721,6 +824,412 @@ namespace AspireSense
 
             b.MouseDown += (s, e) => { act(); };
             return b;
+        }
+
+        private void UpdateAutoTrackPill()
+        {
+            if (btnGameLibAutoTrack == null || lblGameLibAutoTrack == null) return;
+            bool on = GameLibraryEngine.AutoTrackGamesInBackground;
+            btnGameLibAutoTrack.Background = on ? new SolidColorBrush(Color.FromArgb(40, 16, 185, 129)) : DesignTokens.BrushBgInput;
+            btnGameLibAutoTrack.BorderBrush = on ? DesignTokens.BrushAccentGreen : DesignTokens.BrushBorderSubtle;
+            lblGameLibAutoTrack.Text = on ? "🟢 Background Tracking: ON" : "⚪ Background Tracking: OFF";
+            lblGameLibAutoTrack.Foreground = on ? DesignTokens.BrushAccentGreen : DesignTokens.BrushTextSecondary;
+        }
+
+        private void RefreshGameLibraryUi(bool force)
+        {
+            if (gameLibraryListPanel == null) return;
+            int currentVer = GameLibraryEngine.DataVersion;
+            if (!force && currentVer == lastRenderedGameLibVersion) return;
+            lastRenderedGameLibVersion = currentVer;
+
+            List<GameSessionRecord> games = GameLibraryEngine.GetVisibleGames();
+            gameLibraryListPanel.Children.Clear();
+
+            long totalSecondsAll = 0;
+            foreach (GameSessionRecord g in games)
+            {
+                totalSecondsAll += g.TotalSeconds;
+            }
+
+            if (lblGameLibSummary != null)
+            {
+                double totalHrs = totalSecondsAll / 3600.0;
+                lblGameLibSummary.Text = string.Format("{0} {1} Tracked  •  Total Playtime: {2:F1} hrs",
+                    games.Count, games.Count == 1 ? "Game" : "Games", totalHrs);
+            }
+
+            if (games.Count == 0)
+            {
+                Border emptyBox = new Border
+                {
+                    Background = DesignTokens.BrushBgInput,
+                    BorderBrush = DesignTokens.BrushBorderSubtle,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(16, 14, 16, 14)
+                };
+                emptyBox.Child = new TextBlock
+                {
+                    Text = "No game sessions recorded yet. Launch any 3D game and AspireSense will automatically log your played hours and average FPS here.",
+                    FontSize = 11,
+                    Foreground = DesignTokens.BrushTextSecondary,
+                    TextWrapping = TextWrapping.Wrap,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                gameLibraryListPanel.Children.Add(emptyBox);
+                return;
+            }
+
+            foreach (GameSessionRecord rec in games)
+            {
+                gameLibraryListPanel.Children.Add(CreateGameLibraryRow(rec));
+            }
+        }
+
+        private Border CreateGameLibraryRow(GameSessionRecord rec)
+        {
+            bool isPlayingNow = GameLibraryEngine.IsGameSessionActive &&
+                string.Equals(rec.ProcessKey, GameLibraryEngine.ActiveGameKey, StringComparison.OrdinalIgnoreCase);
+
+            Border row = new Border
+            {
+                Background = isPlayingNow ? new SolidColorBrush(Color.FromArgb(30, 16, 185, 129)) : DesignTokens.BrushBgInput,
+                BorderBrush = isPlayingNow ? DesignTokens.BrushAccentGreen : DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(145) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // Column 0: Game Title, Live Badge & Process Subtitle
+            StackPanel leftSp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            StackPanel titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = "🎮 " + rec.DisplayName,
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = DesignTokens.BrushTextPrimary,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+
+            if (isPlayingNow)
+            {
+                Border liveBadge = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(55, 16, 185, 129)),
+                    BorderBrush = DesignTokens.BrushAccentGreen,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                liveBadge.Child = new TextBlock
+                {
+                    Text = "PLAYING",
+                    FontSize = 8.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = DesignTokens.BrushAccentGreen
+                };
+                titleRow.Children.Add(liveBadge);
+            }
+            leftSp.Children.Add(titleRow);
+
+            leftSp.Children.Add(new TextBlock
+            {
+                Text = string.Format("{0}  •  Last played: {1}", rec.ProcessKey, rec.FormatLastPlayed()),
+                FontSize = 10,
+                Foreground = DesignTokens.BrushTextMuted,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            Grid.SetColumn(leftSp, 0);
+            g.Children.Add(leftSp);
+
+            // Column 1: Played Hours
+            StackPanel timeSp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+            timeSp.Children.Add(new TextBlock
+            {
+                Text = "PLAYED TIME",
+                FontSize = 8.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DesignTokens.BrushTextMuted
+            });
+            timeSp.Children.Add(new TextBlock
+            {
+                Text = rec.FormatPlaytimeShort(),
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = DesignTokens.BrushAccentCyan
+            });
+            timeSp.Children.Add(new TextBlock
+            {
+                Text = rec.FormatHoursSub(),
+                FontSize = 9.5,
+                Foreground = DesignTokens.BrushTextSecondary
+            });
+            Grid.SetColumn(timeSp, 1);
+            g.Children.Add(timeSp);
+
+            // Column 2: Avg FPS
+            StackPanel fpsSp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+            fpsSp.Children.Add(new TextBlock
+            {
+                Text = "LIFETIME AVG FPS",
+                FontSize = 8.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DesignTokens.BrushTextMuted
+            });
+
+            double avgFps = rec.LifetimeAvgFps;
+            Brush fpsBrush = DesignTokens.BrushTextSecondary;
+            if (avgFps >= 60) fpsBrush = DesignTokens.BrushAccentGreen;
+            else if (avgFps >= 40) fpsBrush = DesignTokens.BrushAccentCyan;
+            else if (avgFps > 0) fpsBrush = DesignTokens.BrushAccentAmber;
+
+            fpsSp.Children.Add(new TextBlock
+            {
+                Text = avgFps > 0 ? string.Format("{0:F0} FPS", avgFps) : "-- FPS",
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = fpsBrush
+            });
+            fpsSp.Children.Add(new TextBlock
+            {
+                Text = rec.LastSessionAvgFps > 0 ? string.Format("Last session: {0:F0} FPS", rec.LastSessionAvgFps) : "Awaiting frame data",
+                FontSize = 9.5,
+                Foreground = DesignTokens.BrushTextSecondary
+            });
+            Grid.SetColumn(fpsSp, 2);
+            g.Children.Add(fpsSp);
+
+            // Column 3: Per-Game Auto-Profile & Ignore/Remove Actions
+            StackPanel actSp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            string keyCopy = rec.ProcessKey;
+            int fanModeCopy = rec.AutoFanMode;
+            bool winKeyCopy = rec.AutoLockWinKey;
+            bool hudCopy = rec.AutoShowHud;
+
+            string fanLabel = (fanModeCopy == 1) ? "Fan: Max" : ((fanModeCopy == 0) ? "Fan: Auto" : ((fanModeCopy == 3) ? "Fan: Quiet" : "Fan: Keep"));
+            Border btnGameFan = new Border
+            {
+                Background = (fanModeCopy != -1) ? new SolidColorBrush(Color.FromArgb(40, 0, 163, 255)) : DesignTokens.BrushBgCard,
+                BorderBrush = (fanModeCopy != -1) ? DesignTokens.BrushAccentBlue : DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(7, 4, 7, 4),
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Auto-Profile Fan Mode when this game launches (Click to cycle: Keep / Auto / Max / Quiet)"
+            };
+            btnGameFan.Child = new TextBlock
+            {
+                Text = fanLabel,
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (fanModeCopy != -1) ? DesignTokens.BrushAccentCyan : DesignTokens.BrushTextSecondary
+            };
+            btnGameFan.MouseDown += (s, e) =>
+            {
+                int nextFan = (fanModeCopy == -1) ? 0 : ((fanModeCopy == 0) ? 1 : ((fanModeCopy == 1) ? 3 : -1));
+                GameLibraryEngine.UpdateGameAutoProfile(keyCopy, nextFan, winKeyCopy, hudCopy);
+                RefreshGameLibraryUi(true);
+            };
+            actSp.Children.Add(btnGameFan);
+
+            Border btnGameWin = new Border
+            {
+                Background = winKeyCopy ? new SolidColorBrush(Color.FromArgb(40, 16, 185, 129)) : DesignTokens.BrushBgCard,
+                BorderBrush = winKeyCopy ? DesignTokens.BrushAccentGreen : DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 4, 6, 4),
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Auto-lock Windows key while playing this game"
+            };
+            btnGameWin.Child = new TextBlock
+            {
+                Text = winKeyCopy ? "🔒 Win" : "🔓 Win",
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = winKeyCopy ? DesignTokens.BrushAccentGreen : DesignTokens.BrushTextMuted
+            };
+            btnGameWin.MouseDown += (s, e) =>
+            {
+                GameLibraryEngine.UpdateGameAutoProfile(keyCopy, fanModeCopy, !winKeyCopy, hudCopy);
+                RefreshGameLibraryUi(true);
+            };
+            actSp.Children.Add(btnGameWin);
+
+            Border btnGameHud = new Border
+            {
+                Background = hudCopy ? new SolidColorBrush(Color.FromArgb(40, 168, 85, 247)) : DesignTokens.BrushBgCard,
+                BorderBrush = hudCopy ? DesignTokens.BrushAccentPurple : DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 4, 6, 4),
+                Margin = new Thickness(0, 0, 6, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Auto-show In-Game HUD overlay while playing this game"
+            };
+            btnGameHud.Child = new TextBlock
+            {
+                Text = hudCopy ? "HUD: On" : "HUD: Off",
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = hudCopy ? DesignTokens.BrushAccentPurple : DesignTokens.BrushTextMuted
+            };
+            btnGameHud.MouseDown += (s, e) =>
+            {
+                GameLibraryEngine.UpdateGameAutoProfile(keyCopy, fanModeCopy, winKeyCopy, !hudCopy);
+                RefreshGameLibraryUi(true);
+            };
+            actSp.Children.Add(btnGameHud);
+
+            Border btnIgnore = new Border
+            {
+                Background = DesignTokens.BrushBgCard,
+                BorderBrush = DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(7, 4, 7, 4),
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Hide & ignore this app permanently"
+            };
+            btnIgnore.Child = new TextBlock { Text = "🚫", FontSize = 10, Foreground = DesignTokens.BrushTextMuted };
+            btnIgnore.MouseEnter += (s, e) => { btnIgnore.Background = DesignTokens.BrushBgCardHover; };
+            btnIgnore.MouseLeave += (s, e) => { btnIgnore.Background = DesignTokens.BrushBgCard; };
+            btnIgnore.MouseDown += (s, e) =>
+            {
+                GameLibraryEngine.IgnoreGame(keyCopy);
+                RefreshGameLibraryUi(true);
+            };
+            actSp.Children.Add(btnIgnore);
+
+            Border btnRemove = new Border
+            {
+                Background = DesignTokens.BrushBgCard,
+                BorderBrush = DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(7, 4, 7, 4),
+                Cursor = Cursors.Hand,
+                ToolTip = "Remove entry from history"
+            };
+            btnRemove.Child = new TextBlock { Text = "✕", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = DesignTokens.BrushAccentRed };
+            btnRemove.MouseEnter += (s, e) => { btnRemove.Background = DesignTokens.BrushBgCardHover; };
+            btnRemove.MouseLeave += (s, e) => { btnRemove.Background = DesignTokens.BrushBgCard; };
+            btnRemove.MouseDown += (s, e) =>
+            {
+                GameLibraryEngine.RemoveGame(keyCopy);
+                RefreshGameLibraryUi(true);
+            };
+            actSp.Children.Add(btnRemove);
+
+            Grid.SetColumn(actSp, 3);
+            g.Children.Add(actSp);
+
+            row.Child = g;
+            return row;
+        }
+
+        private Border CreateTweakTile(string title, string initialStatus, out TextBlock statusTb, Action onClick)
+        {
+            Border b = new Border
+            {
+                Background = DesignTokens.BrushBgInput,
+                BorderBrush = DesignTokens.BrushBorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(3),
+                Cursor = Cursors.Hand
+            };
+            StackPanel sp = new StackPanel();
+            sp.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = DesignTokens.BrushTextPrimary
+            });
+            statusTb = new TextBlock
+            {
+                Text = initialStatus,
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DesignTokens.BrushTextSecondary,
+                Margin = new Thickness(0, 3, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            sp.Children.Add(statusTb);
+            b.Child = sp;
+            b.MouseEnter += (s, e) => { b.Background = DesignTokens.BrushBgCardHover; };
+            b.MouseLeave += (s, e) => { b.Background = DesignTokens.BrushBgInput; };
+            b.MouseDown += (s, e) => { onClick(); };
+            return b;
+        }
+
+        private void RefreshSystemTweaksUi()
+        {
+            int curHz = SystemTweaksEngine.GetCurrentRefreshRate();
+            if (lblGameRefreshRate != null && btnGameRefreshRate != null)
+            {
+                lblGameRefreshRate.Text = string.Format("{0} Hz (Click Toggle)", curHz);
+                lblGameRefreshRate.Foreground = (curHz >= 100) ? DesignTokens.BrushAccentCyan : DesignTokens.BrushAccentAmber;
+                btnGameRefreshRate.BorderBrush = (curHz >= 100) ? DesignTokens.BrushAccentCyan : DesignTokens.BrushBorderSubtle;
+            }
+            if (itemTrayRefreshRate != null)
+            {
+                itemTrayRefreshRate.Text = string.Format("🖥️ Display Hz ({0} Hz)", curHz);
+            }
+
+            if (lblGameAutoHz != null && btnGameAutoHz != null)
+            {
+                bool autoHz = SystemTweaksEngine.AutoHzOnPower;
+                lblGameAutoHz.Text = autoHz ? "ON (60Hz Bat / Max AC)" : "OFF (Manual Hz)";
+                lblGameAutoHz.Foreground = autoHz ? DesignTokens.BrushAccentGreen : DesignTokens.BrushTextSecondary;
+                btnGameAutoHz.BorderBrush = autoHz ? DesignTokens.BrushAccentGreen : DesignTokens.BrushBorderSubtle;
+            }
+
+            if (lblGameNetLatency != null && btnGameNetLatency != null)
+            {
+                bool lowNet = SystemTweaksEngine.IsLowLatencyNetEnabled();
+                lblGameNetLatency.Text = lowNet ? "Unthrottled (Gaming)" : "Windows Default";
+                lblGameNetLatency.Foreground = lowNet ? DesignTokens.BrushAccentGreen : DesignTokens.BrushTextSecondary;
+                btnGameNetLatency.BorderBrush = lowNet ? DesignTokens.BrushAccentGreen : DesignTokens.BrushBorderSubtle;
+            }
+
+            int boostMode = SystemTweaksEngine.QueryCpuBoostMode();
+            if (lblGameBoostMode != null)
+            {
+                lblGameBoostMode.Text = SystemTweaksEngine.FormatBoostModeLabel(boostMode);
+            }
+            if (lblEcCpuBoostMode != null)
+            {
+                lblEcCpuBoostMode.Text = "🔥 CPU Boost Policy: " + SystemTweaksEngine.FormatBoostModeLabel(boostMode);
+            }
+
+            bool autoStart = SystemTweaksEngine.IsAutoStartEnabled();
+            if (lblGameStartup != null && btnGameStartup != null)
+            {
+                lblGameStartup.Text = autoStart ? "ON (Silent / No UAC)" : "OFF (Manual Launch)";
+                lblGameStartup.Foreground = autoStart ? DesignTokens.BrushAccentGreen : DesignTokens.BrushTextSecondary;
+                btnGameStartup.BorderBrush = autoStart ? DesignTokens.BrushAccentGreen : DesignTokens.BrushBorderSubtle;
+            }
+            if (itemTrayAutoStart != null)
+            {
+                itemTrayAutoStart.Checked = autoStart;
+            }
         }
 
     }

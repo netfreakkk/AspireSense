@@ -27,7 +27,7 @@ namespace AspireSense
     {
         private List<Border> segments = new List<Border>();
         private Color activeColor;
-        private Color inactiveColor = Color.FromArgb(255, 24, 33, 53);
+        private Color inactiveColor = Color.FromArgb(170, 24, 33, 53);
 
         public SegmentedMeter(int count, Color active, double segWidth, double segHeight)
         {
@@ -39,7 +39,7 @@ namespace AspireSense
                 {
                     Width = segWidth,
                     Height = segHeight,
-                    CornerRadius = new CornerRadius(1.5),
+                    CornerRadius = new CornerRadius(2.5),
                     Margin = new Thickness(0, 0, 3, 0),
                     Background = new SolidColorBrush(inactiveColor)
                 };

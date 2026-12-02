@@ -43,7 +43,7 @@ namespace AspireSense
         private Border btnDashboardEcGuard;
         private TextBlock lblDashboardEcGuardIndicator;
         private TextBlock lblDashboardEcGuardStatus;
-        private Border btnToolEcGuard;
+        private Border btnToolEcGuard = null;
 
         // EC Guard View (Tab 4) Controls
         private TextBlock lblEcRawDie;
@@ -69,6 +69,8 @@ namespace AspireSense
         private TextBlock lblEcSleepShieldTitle;
         private TextBlock lblEcSleepShieldSub;
         private System.Windows.Forms.ToolStripMenuItem itemTraySleepShield;
+        private System.Windows.Forms.ToolStripMenuItem itemTrayAutoStart;
+        private System.Windows.Forms.ToolStripMenuItem itemTrayRefreshRate;
         private TextBlock txtDecisionLog;
 
         // Dashboard Speedometers
@@ -114,6 +116,35 @@ namespace AspireSense
         private TextBlock lblHubTargetApp;
         private TextBlock lblHubEngineStatus;
 
+        // Game Library & Playtime Controls
+        private StackPanel gameLibraryListPanel;
+        private TextBlock lblGameLibSummary;
+        private Border btnGameLibAutoTrack;
+        private TextBlock lblGameLibAutoTrack;
+        private int lastRenderedGameLibVersion = -1;
+
+        // Per-Game Auto-Profile Runtime State
+        private string activeProfileGameKey = "";
+        private int preGameFanMode = 0;
+        private bool preGameWinKey = false;
+        private bool preGameHud = false;
+
+        // Gaming Tweaks & Arbiter Extended Controls
+        private Border btnGameRefreshRate;
+        private TextBlock lblGameRefreshRate;
+        private Border btnGameAutoHz;
+        private TextBlock lblGameAutoHz;
+        private Border btnGameNetLatency;
+        private TextBlock lblGameNetLatency;
+        private Border btnGameStartup;
+        private TextBlock lblGameStartup;
+        private Border btnGameBoostMode;
+        private TextBlock lblGameBoostMode;
+        private Border btnEcClampMethod;
+        private TextBlock lblEcClampMethod;
+        private Border btnEcCpuBoostMode;
+        private TextBlock lblEcCpuBoostMode;
+
         public const uint MOD_CONTROL = 0x0002;
         public const uint MOD_SHIFT = 0x0004;
         public const uint MOD_NOREPEAT = 0x4000;
@@ -157,23 +188,41 @@ namespace AspireSense
         private TextBlock lblHealthBatteryWear;
         private TextBlock lblHealthCpuHeadroom;
         private TextBlock lblHealthDiskText;
+        private TextBlock lblHealthNvmeSmart;
         private SegmentedMeter meterHealthDisk;
         private HardwareBridge.SensorData latestSensorData;
 
-        // Center Fan Mode Buttons
+        // Center Fan Mode Buttons & Cockpit Theme Elements
         private Border btnAuto;
         private Border btnQuiet;
         private Border btnMax;
+        private Grid mainRootGrid;
+        private Border navPillContainer;
+        private Path brandVectorLogo;
+        private int activeTabIndex = 0;
+        private bool isMaxRedTheme = false;
+        private DispatcherTimer maxThemeDelayTimer;
+        private Ellipse dashLeftHalo;
+        private Ellipse dashRightHalo;
+        private TextBlock lblDashControlHdr;
+        private Border dashBtnArbiter;
+        private TextBlock lblDashBtnArbiter;
+        private Border dashOverrideCapsule;
+        private Border dashCustomValPill;
 
-        private TextBlock lblModeDesc;
         private TextBlock lblDiagPower;
         private TextBlock lblDiagBattery;
         private TextBlock lblDiagUptime;
+        private TextBlock lblDashPackagePower;
+        private TextBlock lblDashHzChip;
+        private TextBlock lblDashGameChip;
+        private TextBlock lblDashTimeChip;
 
         private Slider sliderCustom;
         private TextBlock lblCustomVal;
         private TextBlock lblStatusMsg;
         private TextBlock lblRamStats;
+        private Border pbRamFill;
 
         private bool winKeyLocked = false;
         private Border btnWinLock;
@@ -198,6 +247,8 @@ namespace AspireSense
             this.Title = "ASPIRESENSE";
             this.Width = 1180;
             this.Height = 720;
+            this.MinWidth = 1040;
+            this.MinHeight = 670;
             this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             this.WindowStyle = WindowStyle.None;
             this.AllowsTransparency = true;
@@ -224,12 +275,20 @@ namespace AspireSense
 
             HardwareBridge.InitializeHardware();
             HardwareBridge.ResetToAuto();
+            EcAntiHallucinationEngine.LoadPreferences();
+            SystemTweaksEngine.LoadPreferences();
+            GameLibraryEngine.Initialize();
             overlayWindow = new MetricsOverlayWindow();
+            currentOverlayPos = overlayWindow.CurrentPosition;
+            currentOverlayStyle = overlayWindow.CurrentStyle;
 
             BuildLayout();
+            UpdatePositionButtonStyles();
+            SetOverlayStyle(currentOverlayStyle);
+            RefreshGameLibraryUi(true);
 
             EcAntiHallucinationEngine.CheckCurrentPowerPlanState();
-            EcAntiHallucinationEngine.LogDecision("ASPIRASENSE ARBITER INITIALIZED: Monitoring real thermal energy vs transient bursts");
+            EcAntiHallucinationEngine.LogDecision("ASPIRESENSE ARBITER INITIALIZED: Monitoring real thermal energy vs transient bursts");
             UpdateDashboardEcGuardUi();
             UpdateSleepShieldUi();
 
@@ -271,6 +330,8 @@ namespace AspireSense
                     overlayWindow = null;
                 }
                 GameTelemetryEngine.Stop();
+                GameLibraryEngine.Save();
+                SystemTweaksEngine.Cleanup();
 
                 try
                 {
@@ -292,6 +353,8 @@ namespace AspireSense
 
             AppDomain.CurrentDomain.ProcessExit += (s, e) =>
             {
+                GameLibraryEngine.Save();
+                SystemTweaksEngine.Cleanup();
                 HardwareBridge.CloseHardware();
             };
 
@@ -430,6 +493,25 @@ namespace AspireSense
                 };
                 menu.Items.Add(itemTraySleepShield);
 
+                itemTrayRefreshRate = new System.Windows.Forms.ToolStripMenuItem(string.Format("🖥️ Display Hz ({0} Hz)", SystemTweaksEngine.GetCurrentRefreshRate()));
+                itemTrayRefreshRate.Click += (s, e) =>
+                {
+                    int newHz = SystemTweaksEngine.ToggleRefreshRate();
+                    RefreshSystemTweaksUi();
+                    if (lblStatusMsg != null) lblStatusMsg.Text = string.Format("Display Refresh Rate set to {0} Hz", newHz);
+                };
+                menu.Items.Add(itemTrayRefreshRate);
+
+                itemTrayAutoStart = new System.Windows.Forms.ToolStripMenuItem("🚀 Start with Windows (No UAC)");
+                itemTrayAutoStart.Checked = SystemTweaksEngine.IsAutoStartEnabled();
+                itemTrayAutoStart.Click += (s, e) =>
+                {
+                    bool target = !SystemTweaksEngine.IsAutoStartEnabled();
+                    SystemTweaksEngine.SetAutoStart(target);
+                    RefreshSystemTweaksUi();
+                };
+                menu.Items.Add(itemTrayAutoStart);
+
                 menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
 
                 System.Windows.Forms.ToolStripMenuItem itemExit = new System.Windows.Forms.ToolStripMenuItem("❌ Exit AspireSense");
@@ -545,6 +627,8 @@ namespace AspireSense
                     if (timer != null) timer.Stop();
                     if (overlayTimer != null) overlayTimer.Stop();
                     GameTelemetryEngine.Stop();
+                GameLibraryEngine.Save();
+                SystemTweaksEngine.Cleanup();
                     HardwareBridge.ResetToAuto();
                     HardwareBridge.CloseHardware();
                 }
@@ -612,7 +696,9 @@ namespace AspireSense
 
         private void EnsureTelemetryState()
         {
-            bool needTelemetry = isOverlayActive || (viewGaming != null && viewGaming.Visibility == Visibility.Visible);
+            bool needTelemetry = isOverlayActive ||
+                (viewGaming != null && viewGaming.Visibility == Visibility.Visible) ||
+                (GameLibraryEngine.AutoTrackGamesInBackground && GameLibraryEngine.IsGameSessionActive);
             if (needTelemetry)
             {
                 GameTelemetryEngine.Start();
@@ -624,6 +710,8 @@ namespace AspireSense
             else
             {
                 GameTelemetryEngine.Stop();
+                GameLibraryEngine.Save();
+                SystemTweaksEngine.Cleanup();
                 if (overlayTimer != null && overlayTimer.IsEnabled)
                 {
                     overlayTimer.Stop();
@@ -725,6 +813,7 @@ namespace AspireSense
         private void BuildLayout()
         {
             Grid root = new Grid();
+            mainRootGrid = root;
 
             RadialGradientBrush bgGradient = new RadialGradientBrush
             {
@@ -740,18 +829,13 @@ namespace AspireSense
             };
             root.Background = bgGradient;
 
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(56) });  // Titlebar
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });  // Sub-banner
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(58) });  // Titlebar
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Viewport
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });  // Footer Bar
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });  // Footer Bar
 
             Grid topBar = CreateTopBar();
             Grid.SetRow(topBar, 0);
             root.Children.Add(topBar);
-
-            Grid subBanner = CreateSubBanner();
-            Grid.SetRow(subBanner, 1);
-            root.Children.Add(subBanner);
 
             // Container for all functional tab pages
             Grid viewHost = new Grid();
@@ -771,11 +855,11 @@ namespace AspireSense
             // Default: Show Dashboard
             SwitchTab(0);
 
-            Grid.SetRow(viewHost, 2);
+            Grid.SetRow(viewHost, 1);
             root.Children.Add(viewHost);
 
             Grid footer = CreateFooter();
-            Grid.SetRow(footer, 3);
+            Grid.SetRow(footer, 2);
             root.Children.Add(footer);
 
             this.Content = root;
@@ -783,12 +867,25 @@ namespace AspireSense
 
         private Grid CreateTopBar()
         {
-            Grid bar = new Grid { Background = DesignTokens.BrushBgWindow };
-            bar.MouseDown += (s, e) => { if (e.LeftButton == MouseButtonState.Pressed) this.DragMove(); };
+            Grid bar = new Grid { Background = Brushes.Transparent };
+            bar.MouseDown += (s, e) =>
+            {
+                if (e.LeftButton == MouseButtonState.Pressed)
+                {
+                    if (e.ClickCount == 2)
+                    {
+                        this.WindowState = (this.WindowState == WindowState.Maximized) ? WindowState.Normal : WindowState.Maximized;
+                    }
+                    else
+                    {
+                        this.DragMove();
+                    }
+                }
+            };
 
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
 
             StackPanel logoPanel = new StackPanel
             {
@@ -821,7 +918,7 @@ namespace AspireSense
             }
             else
             {
-                Path aLogo = new Path
+                brandVectorLogo = new Path
                 {
                     Width = 22,
                     Height = 22,
@@ -830,7 +927,7 @@ namespace AspireSense
                     Data = Geometry.Parse("M 12,2 L 22,22 L 17,22 L 14,15 L 10,15 L 7,22 L 2,22 Z M 12,8 L 10.5,12 L 13.5,12 Z"),
                     Margin = new Thickness(0, 0, 10, 0)
                 };
-                logoPanel.Children.Add(aLogo);
+                logoPanel.Children.Add(brandVectorLogo);
             }
 
             TextBlock txtLogo = new TextBlock
@@ -845,18 +942,18 @@ namespace AspireSense
             Grid.SetColumn(logoPanel, 0);
             bar.Children.Add(logoPanel);
 
-            // Fully Functional Tabs in Segmented Pill Container
-            Border pillContainer = new Border
+            // Fully Functional Tabs in Floating Glass Pill Container
+            navPillContainer = new Border
             {
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
+                Background = new SolidColorBrush(Color.FromArgb(190, 15, 23, 42)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 51, 65, 85)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(3),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(4),
                 VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(16, 0, 0, 0)
+                HorizontalAlignment = HorizontalAlignment.Center
             };
+            Border pillContainer = navPillContainer;
 
             StackPanel tabs = new StackPanel
             {
@@ -903,6 +1000,25 @@ namespace AspireSense
             btnMin.Click += (s, e) => { HideToTray(); };
             winBtnSp.Children.Add(btnMin);
 
+            Button btnMaxWin = new Button
+            {
+                Content = "\u25A1",
+                Width = 36,
+                Height = 30,
+                Foreground = DesignTokens.BrushTextSecondary,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                FontWeight = FontWeights.Bold
+            };
+            btnMaxWin.MouseEnter += (s, e) => { btnMaxWin.Background = DesignTokens.BrushBgCardHover; btnMaxWin.Foreground = DesignTokens.BrushTextPrimary; };
+            btnMaxWin.MouseLeave += (s, e) => { btnMaxWin.Background = Brushes.Transparent; btnMaxWin.Foreground = DesignTokens.BrushTextSecondary; };
+            btnMaxWin.Click += (s, e) =>
+            {
+                this.WindowState = (this.WindowState == WindowState.Maximized) ? WindowState.Normal : WindowState.Maximized;
+            };
+            winBtnSp.Children.Add(btnMaxWin);
+
             Button btnClose = new Button
             {
                 Content = "\u2715",
@@ -933,7 +1049,7 @@ namespace AspireSense
                 Padding = new Thickness(14, 6, 14, 6),
                 BorderThickness = new Thickness(1),
                 BorderBrush = Brushes.Transparent,
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(10),
                 Cursor = Cursors.Hand,
                 Tag = index
             };
@@ -967,6 +1083,7 @@ namespace AspireSense
 
         private void SwitchTab(int tabIndex)
         {
+            activeTabIndex = tabIndex;
             viewDashboard.Visibility = (tabIndex == 0) ? Visibility.Visible : Visibility.Collapsed;
             viewCooling.Visibility = (tabIndex == 1) ? Visibility.Visible : Visibility.Collapsed;
             viewGaming.Visibility = (tabIndex == 2) ? Visibility.Visible : Visibility.Collapsed;
@@ -976,11 +1093,14 @@ namespace AspireSense
                 viewEcGuard.Visibility = (tabIndex == 4) ? Visibility.Visible : Visibility.Collapsed;
             }
 
+            Brush activeBorder = isMaxRedTheme ? new SolidColorBrush(Color.FromRgb(239, 68, 68)) : DesignTokens.BrushBorderSubtleLight;
+            Brush activeBg = isMaxRedTheme ? new SolidColorBrush(Color.FromArgb(150, 127, 29, 29)) : DesignTokens.BrushBgCardActive;
+
             for (int i = 0; i < navTabs.Count; i++)
             {
                 bool active = (i == tabIndex);
-                navTabs[i].BorderBrush = active ? DesignTokens.BrushBorderSubtleLight : Brushes.Transparent;
-                navTabs[i].Background = active ? DesignTokens.BrushBgCardActive : Brushes.Transparent;
+                navTabs[i].BorderBrush = active ? activeBorder : Brushes.Transparent;
+                navTabs[i].Background = active ? activeBg : Brushes.Transparent;
                 TextBlock tb = navTabs[i].Child as TextBlock;
                 if (tb != null)
                 {
@@ -989,76 +1109,45 @@ namespace AspireSense
                 }
             }
             EnsureTelemetryState();
-        }
-
-        private Grid CreateSubBanner()
-        {
-            Grid g = new Grid { Margin = new Thickness(30, 2, 30, 0), Height = 28 };
-            Border badge = new Border
+            if (tabIndex == 2)
             {
-                CornerRadius = new CornerRadius(12),
-                Background = DesignTokens.BrushBgInput,
-                BorderBrush = DesignTokens.BrushBorderSubtle,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 3, 12, 3),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-
-            TextBlock tag = new TextBlock
-            {
-                Text = "Active Profile: ",
-                FontSize = 10.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = DesignTokens.BrushTextSecondary
-            };
-            lblStatusMsg = new TextBlock
-            {
-                Text = "Auto (Balanced adaptive)",
-                FontSize = 10.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = DesignTokens.BrushAccentCyan
-            };
-            sp.Children.Add(tag);
-            sp.Children.Add(lblStatusMsg);
-            badge.Child = sp;
-            g.Children.Add(badge);
-            return g;
+                RefreshGameLibraryUi(false);
+            }
         }
 
         private Grid CreateFooter()
         {
-            Grid f = new Grid { Background = DesignTokens.BrushBgWindow };
+            Grid f = new Grid { Background = new SolidColorBrush(Color.FromArgb(140, 7, 10, 18)) };
             f.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            f.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(350) });
+            f.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            f.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360) });
 
             string archInfo;
             string statusInfo;
             switch (HardwareBridge.DetectedVendor)
             {
                 case HardwareVendor.Asus:
-                    archInfo = string.Format("AspireSense 2026 | {0} | ASUS Direct ACPI Hardware Engine Active", HardwareBridge.ChassisModel);
+                    archInfo = string.Format("AspireSense 2026 | {0} | ASUS Direct ACPI Engine", HardwareBridge.ChassisModel);
                     statusInfo = "Status: ASUS Direct ACPI Active";
                     break;
                 case HardwareVendor.Lenovo:
-                    archInfo = string.Format("AspireSense 2026 | {0} | Lenovo Vantage EC / WMI Engine Active", HardwareBridge.ChassisModel);
+                    archInfo = string.Format("AspireSense 2026 | {0} | Lenovo Vantage EC Engine", HardwareBridge.ChassisModel);
                     statusInfo = "Status: Lenovo WMI Interface Active";
                     break;
                 case HardwareVendor.Hp:
-                    archInfo = string.Format("AspireSense 2026 | {0} | HP Omen / Victus BIOS WMI Active", HardwareBridge.ChassisModel);
+                    archInfo = string.Format("AspireSense 2026 | {0} | HP Omen / Victus BIOS Engine", HardwareBridge.ChassisModel);
                     statusInfo = "Status: HP WMI Interface Active";
                     break;
                 case HardwareVendor.Dell:
-                    archInfo = string.Format("AspireSense 2026 | {0} | Dell Alienware / G-Series WMAX Active", HardwareBridge.ChassisModel);
+                    archInfo = string.Format("AspireSense 2026 | {0} | Dell Alienware WMAX Engine", HardwareBridge.ChassisModel);
                     statusInfo = "Status: Dell WMAX Interface Active";
                     break;
                 case HardwareVendor.Acer:
-                    archInfo = string.Format("AspireSense 2026 | {0} | Acer Standalone EC Engine Active", HardwareBridge.ChassisModel);
+                    archInfo = string.Format("AspireSense 2026 | {0} | Standalone EC Active", HardwareBridge.ChassisModel);
                     statusInfo = "Status: Standalone EC Active";
                     break;
                 default:
-                    archInfo = string.Format("AspireSense 2026 | {0} | Universal Telemetry Engine Active", HardwareBridge.ChassisModel);
+                    archInfo = string.Format("AspireSense 2026 | {0} | Universal Telemetry Engine", HardwareBridge.ChassisModel);
                     statusInfo = "Status: Universal ACPI Engine Active";
                     break;
             }
@@ -1067,12 +1156,25 @@ namespace AspireSense
             {
                 Text = archInfo,
                 FontSize = 10,
-                Foreground = DesignTokens.BrushTextSecondary,
+                Foreground = DesignTokens.BrushTextMuted,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(30, 0, 0, 0)
             };
             Grid.SetColumn(info, 0);
             f.Children.Add(info);
+
+            lblStatusMsg = new TextBlock
+            {
+                Text = "Auto: Adaptive closed-loop cooling",
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DesignTokens.BrushAccentCyan,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(12, 0, 12, 0)
+            };
+            Grid.SetColumn(lblStatusMsg, 1);
+            f.Children.Add(lblStatusMsg);
 
             TextBlock stat = new TextBlock
             {
@@ -1084,7 +1186,7 @@ namespace AspireSense
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 0, 30, 0)
             };
-            Grid.SetColumn(stat, 1);
+            Grid.SetColumn(stat, 2);
             f.Children.Add(stat);
 
             return f;
@@ -1204,10 +1306,16 @@ namespace AspireSense
                     }
                 }
 
-                // 2. EC Anti-Hallucination Arbiter Engine (Always evaluate safety logic in background)
-                if (currentFanMode != 1 && heatFlushRemaining == 0)
+                // 1b. Game Library Playtime, Auto-Profiles & Auto Display Hz
+                GameLibraryEngine.RecordTick(d.GpuUsage, d.GpuWatts);
+                EvaluatePerGameAutoProfile();
+                SystemTweaksEngine.EvaluateAutoHz(d.IsAcPlugged);
+                EnsureTelemetryState();
+
+                // 2. EC Anti-Hallucination Arbiter Engine (Evaluated once per second in background)
+                if (currentFanMode != 1 && currentFanMode != 6 && heatFlushRemaining == 0)
                 {
-                    bool isGaming = GameTelemetryEngine.IsGameActive || (d.GpuUsage >= 45.0f && d.GpuTemp >= 58);
+                    bool isGaming = GameTelemetryEngine.IsGameActive || GameLibraryEngine.IsGameSessionActive || (d.GpuUsage >= 40.0f) || (d.GpuWatts >= 25.0f);
                     EcAntiHallucinationEngine.Update(d.CpuTemp, d.GpuTemp, d.CpuUsage, d.GpuUsage, d.CpuWatts, isGaming);
                 }
 
@@ -1253,24 +1361,44 @@ namespace AspireSense
                 }
                 if (lblDiagBattery != null)
                 {
-                    lblDiagBattery.Text = (d.BatteryHealthPct > 0) ? string.Format("🛡️ {0:F0}% Health", d.BatteryHealthPct) : "🛡️ Battery OK";
+                    lblDiagBattery.Text = string.Format("🔋 Bat {0}%", d.BatteryPercent);
                 }
                 if (lblDiagUptime != null)
                 {
-                    lblDiagUptime.Text = string.Format("⏱️ {0:h\\:mm} Uptime", d.SystemUptime);
+                    double ema = EcAntiHallucinationEngine.FilteredThermalEma > 0 ? EcAntiHallucinationEngine.FilteredThermalEma : d.CpuTemp;
+                    lblDiagUptime.Text = string.Format("🌡️ Heatsink {0:F0}°C", ema);
+                }
+                if (lblDashPackagePower != null)
+                {
+                    float totalWatts = d.CpuWatts + d.GpuWatts;
+                    lblDashPackagePower.Text = string.Format("Total Package: {0:F0}W  •  CPU {1:N0} | GPU {2:N0} RPM", totalWatts, d.CpuRpm, d.GpuRpm);
+                }
+                if (lblDashHzChip != null)
+                {
+                    lblDashHzChip.Text = string.Format("🖥️ {0} Hz", SystemTweaksEngine.GetCurrentRefreshRate());
+                }
+                if (lblDashGameChip != null)
+                {
+                    lblDashGameChip.Text = GameLibraryEngine.IsGameSessionActive
+                        ? ("🎮 " + GameLibraryEngine.ActiveGameTitle)
+                        : "🎮 Desktop Idle";
+                }
+                if (lblDashTimeChip != null)
+                {
+                    lblDashTimeChip.Text = string.Format("⏱️ Up {0}:{1:D2}", (int)d.SystemUptime.TotalHours, d.SystemUptime.Minutes);
                 }
 
-                // 3b. Update EC Anti-Hallucination Arbiter Engine
-                if (currentFanMode != 1 && heatFlushRemaining == 0)
-                {
-                    bool isGaming = GameTelemetryEngine.IsGameActive || (d.GpuUsage >= 45.0f && d.GpuTemp >= 58);
-                    EcAntiHallucinationEngine.Update(d.CpuTemp, d.GpuTemp, d.CpuUsage, d.GpuUsage, d.CpuWatts, isGaming);
-                }
+                // 3b. Refresh EC Anti-Hallucination Arbiter UI
                 UpdateDashboardEcGuardUi();
 
                 if (viewEcGuard != null && viewEcGuard.Visibility == Visibility.Visible)
                 {
                     UpdateEcGuardView(d);
+                }
+
+                if (viewGaming != null && viewGaming.Visibility == Visibility.Visible)
+                {
+                    RefreshGameLibraryUi(false);
                 }
 
                 // 4. Update Cooling View Blowers & Meters
@@ -1305,7 +1433,11 @@ namespace AspireSense
                 // Update RAM on Dashboard
                 if (d.TotalRamGb > 0 && lblRamStats != null)
                 {
-                    lblRamStats.Text = string.Format("RAM: {0:F0}% ({1:F1} / {2:F1} GB)", d.RamUsage, d.UsedRamGb, d.TotalRamGb);
+                    lblRamStats.Text = string.Format("RAM {0:F1} / {1:F1} GB ({2:F0}%)", d.UsedRamGb, d.TotalRamGb, d.RamUsage);
+                    if (pbRamFill != null)
+                    {
+                        pbRamFill.Width = Math.Max(4.0, Math.Min(200.0, (d.RamUsage / 100.0) * 200.0));
+                    }
                 }
 
                 // Update System Health & Specs Telemetry View
@@ -1388,19 +1520,112 @@ namespace AspireSense
                 {
                     try
                     {
-                        DriveInfo dInfo = new DriveInfo("C");
-                        if (dInfo.IsReady)
-                        {
-                            double totalGb = dInfo.TotalSize / (1024.0 * 1024.0 * 1024.0);
-                            double freeGb = dInfo.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
-                            double usedPct = ((totalGb - freeGb) / totalGb) * 100.0;
-                            lblHealthDiskText.Text = string.Format("{0:F1} GB Free of {1:F1} GB", freeGb, totalGb);
-                            meterHealthDisk.SetValue(usedPct);
-                        }
+                        string driveSummary;
+                        double primaryUsedPct;
+                        string nvmeLine;
+                        HardwareBridge.GetAllDrivesSummary(out driveSummary, out primaryUsedPct, out nvmeLine);
+                        lblHealthDiskText.Text = driveSummary;
+                        meterHealthDisk.SetValue(primaryUsedPct);
+                        if (lblHealthNvmeSmart != null) lblHealthNvmeSmart.Text = nvmeLine;
                     }
                     catch { }
                 }
 
+            }
+            catch { }
+        }
+
+        private void SetWinKeyLockState(bool enable)
+        {
+            winKeyLocked = enable;
+            SystemTweaksEngine.SetWinKeyLock(enable);
+            if (btnWinLock != null)
+            {
+                TextBlock tb = btnWinLock.Child as TextBlock;
+                if (tb != null)
+                {
+                    tb.Text = winKeyLocked ? "🔒 Win-Key: Locked" : "🔓 Win-Key: Unlocked";
+                }
+            }
+            if (lblStatusMsg != null)
+            {
+                lblStatusMsg.Text = winKeyLocked ? "Win-Key Hook Active (Windows Key Blocked)" : "Win-Key Restored";
+            }
+        }
+
+        private void EvaluatePerGameAutoProfile()
+        {
+            try
+            {
+                bool gameActive = GameLibraryEngine.IsGameSessionActive;
+                string currentKey = gameActive ? GameLibraryEngine.ActiveGameKey : "";
+
+                if (gameActive && !string.IsNullOrEmpty(currentKey))
+                {
+                    if (!string.Equals(activeProfileGameKey, currentKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // New game started: check if it has auto-profile rules
+                        if (!string.IsNullOrEmpty(activeProfileGameKey))
+                        {
+                            RestorePreGameProfile();
+                        }
+
+                        GameSessionRecord prof = GameLibraryEngine.GetProfileCopy(currentKey);
+                        if (prof != null && (prof.AutoFanMode != -1 || prof.AutoLockWinKey || prof.AutoShowHud))
+                        {
+                            activeProfileGameKey = currentKey;
+                            preGameFanMode = currentFanMode;
+                            preGameWinKey = winKeyLocked;
+                            preGameHud = isOverlayActive;
+
+                            if (prof.AutoFanMode != -1)
+                            {
+                                string mName = (prof.AutoFanMode == 1) ? "Max (Game Auto-Profile)" : ((prof.AutoFanMode == 3) ? "Quiet (Game Auto-Profile)" : "Auto (Game Auto-Profile)");
+                                ApplyMode(prof.AutoFanMode, mName);
+                            }
+                            if (prof.AutoLockWinKey && !winKeyLocked)
+                            {
+                                SetWinKeyLockState(true);
+                            }
+                            if (prof.AutoShowHud && !isOverlayActive)
+                            {
+                                ToggleOverlay();
+                            }
+                            EcAntiHallucinationEngine.LogDecision("GAME PROFILE ENGAGED: " + prof.DisplayName);
+                        }
+                    }
+                }
+                else if (!string.IsNullOrEmpty(activeProfileGameKey))
+                {
+                    RestorePreGameProfile();
+                }
+            }
+            catch { }
+        }
+
+        private void RestorePreGameProfile()
+        {
+            string prevName = activeProfileGameKey;
+            activeProfileGameKey = "";
+            try
+            {
+                GameSessionRecord prof = GameLibraryEngine.GetProfileCopy(prevName);
+                if (prof != null)
+                {
+                    if (prof.AutoFanMode != -1 && currentFanMode != preGameFanMode)
+                    {
+                        ApplyMode(preGameFanMode, "Restored Pre-Game Cooling Profile");
+                    }
+                    if (prof.AutoLockWinKey && winKeyLocked != preGameWinKey)
+                    {
+                        SetWinKeyLockState(preGameWinKey);
+                    }
+                    if (prof.AutoShowHud && isOverlayActive != preGameHud)
+                    {
+                        ToggleOverlay();
+                    }
+                }
+                EcAntiHallucinationEngine.LogDecision("GAME PROFILE RESTORED: Session ended");
             }
             catch { }
         }
@@ -1429,6 +1654,7 @@ namespace AspireSense
                         UpdateDriveModeButton(btnMax, true, Color.FromRgb(255, 30, 86));
                         UpdateDriveModeButton(btnAuto, false, Color.FromRgb(0, 144, 255));
                         UpdateDriveModeButton(btnQuiet, false, Color.FromRgb(0, 229, 255));
+                        ApplyCockpitMaxTheme(true);
                     }
                 }
                 else
@@ -1445,6 +1671,7 @@ namespace AspireSense
                             int restoreMode = (watchdogPreviousMode == 3) ? 3 : 0;
                             HardwareBridge.SetFanMode(restoreMode);
                             currentFanMode = restoreMode;
+                            ApplyCockpitMaxTheme(false);
                             if (lblStatusMsg != null)
                             {
                                 lblStatusMsg.Text = (restoreMode == 3) ? "QUIET (TEMPERATURE NORMALIZED)" : "DYNAMIC AUTO (TEMPERATURE NORMALIZED)";

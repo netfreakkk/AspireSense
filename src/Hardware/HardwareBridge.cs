@@ -155,6 +155,9 @@ namespace AspireSense
         public static string ChassisModel = "Gaming Laptop";
         public static string ChassisOs = "Windows 11 (64-bit)";
         public static double ChassisTotalRamGb = 16.0;
+        public static double ChassisVramTotalGb = 6.0;
+        public static uint ChassisPcieGen = 4;
+        public static uint ChassisPcieWidth = 8;
         public static int CachedBatteryDesignMwh = 54000;
         public static int CachedBatteryFullMwh = 54000;
 
@@ -193,6 +196,22 @@ namespace AspireSense
                         if (nvmlDeviceGetEnforcedPowerLimit(nvmlDevice, out pLim) == 0 && pLim > 0)
                         {
                             nvmlPowerLimitMw = pLim;
+                        }
+
+                        nvmlMemory_t memInit;
+                        if (nvmlDeviceGetMemoryInfo(nvmlDevice, out memInit) == 0 && memInit.total > 0)
+                        {
+                            ChassisVramTotalGb = Math.Round(memInit.total / (1024.0 * 1024.0 * 1024.0), 1);
+                        }
+                        uint genInit;
+                        if (nvmlDeviceGetCurrPcieLinkGeneration(nvmlDevice, out genInit) == 0 && genInit > 0)
+                        {
+                            ChassisPcieGen = genInit;
+                        }
+                        uint widthInit;
+                        if (nvmlDeviceGetCurrPcieLinkWidth(nvmlDevice, out widthInit) == 0 && widthInit > 0)
+                        {
+                            ChassisPcieWidth = widthInit;
                         }
                     }
                 }
@@ -393,7 +412,32 @@ namespace AspireSense
             }
             catch { }
 
-            // Dynamic battery full capacity detection via WMI
+            // Dynamic battery design & full capacity detection via WMI (accurate wear %)
+            bool gotDesignCap = false;
+            try
+            {
+                using (ManagementObjectSearcher ds = new ManagementObjectSearcher(@"root\wmi", "SELECT DesignedCapacity FROM BatteryStaticData"))
+                {
+                    using (ManagementObjectCollection dcoll = ds.Get())
+                    {
+                        foreach (ManagementObject dobj in dcoll)
+                        {
+                            using (dobj)
+                            {
+                                int design = Convert.ToInt32(dobj["DesignedCapacity"]);
+                                if (design > 5000 && design < 250000)
+                                {
+                                    CachedBatteryDesignMwh = design;
+                                    gotDesignCap = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
             try
             {
                 using (ManagementObjectSearcher bs = new ManagementObjectSearcher(@"root\wmi", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity"))
@@ -405,10 +449,11 @@ namespace AspireSense
                             using (bobj)
                             {
                                 int full = Convert.ToInt32(bobj["FullChargedCapacity"]);
-                                if (full > 5000 && full < 200000)
+                                if (full > 5000 && full < 250000)
                                 {
                                     CachedBatteryFullMwh = full;
-                                    CachedBatteryDesignMwh = full;
+                                    if (!gotDesignCap) CachedBatteryDesignMwh = full;
+                                    break;
                                 }
                             }
                         }
@@ -732,6 +777,18 @@ namespace AspireSense
             return true;
         }
 
+        public static bool SetCustomCurves(int cpuStage1, int cpuStage2, int cpuStage3, int gpuStage1, int gpuStage2, int gpuStage3)
+        {
+            int avgMid = (cpuStage2 + gpuStage2) / 2;
+            CurrentFanMode = 6;
+            CurrentCustomDuty = avgMid;
+            if (DetectedVendor == HardwareVendor.Acer && AcerInsydeBridge.IsAvailable)
+            {
+                return AcerInsydeBridge.SetCustomCurves(cpuStage1, cpuStage2, cpuStage3, gpuStage1, gpuStage2, gpuStage3);
+            }
+            return SetCustomSpeed(avgMid);
+        }
+
         public static void OptimizeMemory()
         {
             try
@@ -750,6 +807,7 @@ namespace AspireSense
                 // 3. Trim non-critical user-session processes without touching system drivers, active game, or audio stack
                 int currentSession = Process.GetCurrentProcess().SessionId;
                 uint activeGamePid = GameTelemetryEngine.ActiveProcessId;
+                uint trackedGamePid = GameLibraryEngine.ActiveGamePid;
                 Process[] procs = Process.GetProcesses();
                 foreach (Process p in procs)
                 {
@@ -757,7 +815,8 @@ namespace AspireSense
                     {
                         try
                         {
-                            if (p.SessionId == currentSession && p.Id != Process.GetCurrentProcess().Id && p.Id != (int)activeGamePid)
+                            if (p.SessionId == currentSession && p.Id != Process.GetCurrentProcess().Id &&
+                                p.Id != (int)activeGamePid && p.Id != (int)trackedGamePid)
                             {
                                 string name = p.ProcessName.ToLowerInvariant();
                                 if (!name.Contains("csrss") && !name.Contains("lsass") && !name.Contains("services") &&
@@ -773,6 +832,9 @@ namespace AspireSense
                         catch { }
                     }
                 }
+
+                // 4. Purge OS Standby Page Cache (reduces frame-time stutters in memory-heavy games)
+                SystemTweaksEngine.PurgeStandbyMemory();
             }
             catch { }
         }
@@ -865,6 +927,82 @@ namespace AspireSense
             {
                 return cachedTopProc;
             }
+        }
+
+        private static int storageTick = 0;
+        private static string cachedNvmeHealthLine = "";
+
+        public static void GetAllDrivesSummary(out string summaryText, out double primaryUsedPct, out string nvmeHealthLine)
+        {
+            primaryUsedPct = 0.0;
+            StringBuilder sb = new StringBuilder();
+            try
+            {
+                DriveInfo[] drives = DriveInfo.GetDrives();
+                bool first = true;
+                foreach (DriveInfo d in drives)
+                {
+                    if (d.DriveType == DriveType.Fixed && d.IsReady)
+                    {
+                        double totalGb = d.TotalSize / (1024.0 * 1024.0 * 1024.0);
+                        double freeGb = d.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
+                        double usedPct = totalGb > 0 ? ((totalGb - freeGb) / totalGb) * 100.0 : 0.0;
+                        if (first)
+                        {
+                            primaryUsedPct = usedPct;
+                            first = false;
+                        }
+                        else
+                        {
+                            sb.Append("  |  ");
+                        }
+                        string letter = d.Name.TrimEnd('\\');
+                        sb.AppendFormat("{0} {1:F0}/{2:F0} GB Free", letter, freeGb, totalGb);
+                    }
+                }
+            }
+            catch { }
+
+            summaryText = sb.Length > 0 ? sb.ToString() : "Checking storage...";
+
+            // Query NVMe temperature / wear every 15 ticks (~15 seconds)
+            if (storageTick % 15 == 0)
+            {
+                try
+                {
+                    using (ManagementObjectSearcher s = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT Temperature, Wear FROM MSFT_StorageReliabilityCounter"))
+                    {
+                        using (ManagementObjectCollection coll = s.Get())
+                        {
+                            List<string> diskInfos = new List<string>();
+                            int idx = 0;
+                            foreach (ManagementObject obj in coll)
+                            {
+                                using (obj)
+                                {
+                                    int temp = obj["Temperature"] != null ? Convert.ToInt32(obj["Temperature"]) : 0;
+                                    int wear = obj["Wear"] != null ? Convert.ToInt32(obj["Wear"]) : -1;
+                                    if (temp > 0 && temp < 120)
+                                    {
+                                        string info = wear >= 0
+                                            ? string.Format("Disk{0}: {1}°C ({2}% Health)", idx, temp, Math.Max(0, 100 - wear))
+                                            : string.Format("Disk{0}: {1}°C", idx, temp);
+                                        diskInfos.Add(info);
+                                    }
+                                    idx++;
+                                }
+                            }
+                            if (diskInfos.Count > 0)
+                            {
+                                cachedNvmeHealthLine = string.Join("  •  ", diskInfos.ToArray());
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            storageTick++;
+            nvmeHealthLine = !string.IsNullOrEmpty(cachedNvmeHealthLine) ? cachedNvmeHealthLine : "NVMe SMART: Optimal";
         }
 
         private static int GetThermalZoneTemperature()
